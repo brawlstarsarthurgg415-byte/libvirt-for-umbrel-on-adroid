@@ -272,7 +272,7 @@ def pid_matches_qemu(pid: int, expected_binary: str) -> bool:
         raw = cmdline.read_bytes()
     except OSError:
         return False
-    executable = raw.split(b"\\0", 1)[0].decode(errors="replace")
+    executable = raw.split(b"\0", 1)[0].decode(errors="replace")
     return bool(executable) and os.path.realpath(executable) == os.path.realpath(expected_binary)
 
 
