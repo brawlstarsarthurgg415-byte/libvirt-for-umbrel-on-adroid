@@ -113,6 +113,9 @@ def command(argv: list[str]) -> int:
         elif opt in ("-h", "--help"):
             print_help()
             return 0
+        elif opt in ("-v", "-V", "--version"):
+            print(f"virsh-android {VERSION} (QEMU user-mode compatibility layer)")
+            return 0
         else:
             raise VirshAndroidError(f"unsupported global option: {opt}")
     if uri not in ("qemu:///system", "qemu:///session"):
@@ -124,7 +127,7 @@ def command(argv: list[str]) -> int:
     cmd, rest = args[0], args[1:]
     networks = load_networks()
 
-    if cmd in ("--version", "version"):
+    if cmd == "version":
         print(f"virsh-android {VERSION} (QEMU user-mode compatibility layer)")
         return 0
     if cmd == "uri":
@@ -146,6 +149,32 @@ def command(argv: list[str]) -> int:
         save_networks(networks)
         print(f"Network {name} {'created' if net['active'] else 'defined'} as QEMU user-mode profile.")
         print(net["warning"])
+        return 0
+
+    if cmd == "net-qemu-args":
+        name = require_name(rest)
+        if name not in networks:
+            raise VirshAndroidError(f"network '{name}' not found")
+        item = networks[name]
+        if not item.get("active"):
+            raise VirshAndroidError(f"network '{name}' is inactive")
+        # JSON array is machine-readable: pass each element as one argv item.
+        net_id = "umbrel_" + "".join(ch if ch.isalnum() else "_" for ch in name)
+        device = "virtio-net-pci"
+        if len(rest) > 1:
+            model = rest[1]
+            allowed = {
+                "virtio": "virtio-net-pci",
+                "e1000": "e1000",
+                "rtl8139": "rtl8139",
+            }
+            if model not in allowed:
+                raise VirshAndroidError("device model must be virtio, e1000, or rtl8139")
+            device = allowed[model]
+        print(json.dumps([
+            "-netdev", f"user,id={net_id}",
+            "-device", f"{device},netdev={net_id}"
+        ]))
         return 0
 
     if cmd == "net-list":
@@ -214,6 +243,7 @@ Implemented network subset:
   net-list [--all]     List stored profiles
   net-info NAME       Show profile details
   net-dumpxml NAME    Print normalized network XML
+  net-qemu-args NAME  Print JSON argv for QEMU user-mode networking
   net-start NAME      Activate profile metadata
   net-destroy NAME    Deactivate profile metadata
   net-undefine NAME   Remove an inactive profile
