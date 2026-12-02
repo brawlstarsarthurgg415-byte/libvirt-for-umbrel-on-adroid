@@ -12,6 +12,8 @@ TAP devices, or Linux bridges.
 - `net-list`, `net-info`, `net-dumpxml`
 - `net-start`, `net-destroy`, `net-undefine`
 - `net-autostart`, `net-disable-autostart`
+- `net-qemu-args NAME [virtio|e1000|rtl8139]` to emit a JSON argv array for
+  QEMU `-netdev user` plus a virtual NIC
 - `uri`, `version`, `help`
 
 It accepts the logical URIs `qemu:///system` and `qemu:///session`, but it
@@ -60,7 +62,8 @@ implemented in this first milestone.
 
 1. Implement domain XML parsing and QEMU argument generation.
 2. Consume stored network profiles when launching QEMU with `-netdev user`.
-3. Add process supervision, PID validation, graceful shutdown, and stale-state cleanup.
+3. Connect the emitted network argv to domain XML parsing and QEMU process launch.
+4. Add process supervision, PID validation, graceful shutdown, and stale-state cleanup.
 4. Add storage and serial/console handling.
 5. Add Umbrel-specific integration tests against the exact command sequence.
 6. Only then enable the shim automatically for Umbrel.
