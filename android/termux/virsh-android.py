@@ -265,10 +265,23 @@ def runtime_path(name: str) -> Path:
     return RUN_DIR / (name + ".json")
 
 
+def pid_matches_qemu(pid: int, expected_binary: str) -> bool:
+    """Avoid signalling an unrelated process if a stored PID has been reused."""
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    try:
+        raw = cmdline.read_bytes()
+    except OSError:
+        return False
+    executable = raw.split(b"\\0", 1)[0].decode(errors="replace")
+    return bool(executable) and os.path.realpath(executable) == os.path.realpath(expected_binary)
+
+
 def runtime_for(name: str) -> dict:
     state = read_json(runtime_path(name))
     pid = state.get("pid")
-    if isinstance(pid, int) and pid > 1 and pid_alive(pid):
+    qemu = state.get("qemu")
+    if (isinstance(pid, int) and pid > 1 and isinstance(qemu, str)
+            and pid_alive(pid) and pid_matches_qemu(pid, qemu)):
         return state
     if state:
         try:
@@ -351,6 +364,8 @@ def stop_domain(name: str, force: bool = False) -> None:
     if not state:
         raise VirshAndroidError(f"domain '{name}' is not running")
     pid = state["pid"]
+    if not pid_matches_qemu(pid, state.get("qemu", "")):
+        raise VirshAndroidError("stored PID no longer belongs to the recorded QEMU process; refusing to signal it")
     if force:
         os.kill(pid, signal.SIGTERM)
     else:
