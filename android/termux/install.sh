@@ -22,6 +22,6 @@ if [[ "${1:-}" == "--install-virsh-shim" ]]; then
 else
   echo "Instalado: virsh-android"
   echo "Para testar: virsh-android --help"
-  echo "Não substituímos 'virsh' automaticamente porque a integração de domínios ainda não está pronta."
-  echo "Quando quiser testar a compatibilidade experimental: bash install.sh --install-virsh-shim"
+  echo "O comando 'virsh' não foi substituído automaticamente."
+  echo "Para habilitar o nome compatível de forma explícita: bash install.sh --install-virsh-shim"
 fi
