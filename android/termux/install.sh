@@ -15,8 +15,8 @@ mkdir -p "$BIN"
 install -m 0755 "$ROOT/virsh-android.py" "$BIN/virsh-android"
 
 if [[ "${1:-}" == "--install-virsh-shim" ]]; then
-  echo "AVISO: o shim ainda NÃO implementa gerenciamento de domínios/QEMU."
-  echo "Ele registra somente perfis de rede user-mode. Não substitui o libvirt completo."
+  echo "AVISO: o shim é experimental e implementa apenas um subconjunto de domínios e redes QEMU."
+  echo "Teste com uma VM descartável; ele não substitui o libvirt completo."
   ln -sf "$BIN/virsh-android" "$BIN/virsh"
   echo "Comando virsh instalado como shim experimental."
 else
