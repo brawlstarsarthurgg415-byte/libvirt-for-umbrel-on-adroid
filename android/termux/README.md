@@ -67,6 +67,15 @@ The opt-in installs a `virsh` symlink in Termux's bin directory. Do not use
 it with production workloads until the Umbrel command sequence and the
 target QEMU build have been validated.
 
+## Umbrel integration note
+
+The current `umbrel-on-android` Termux Machines backend already starts QEMU
+directly and attaches QEMU user-mode networking per guest. In that backend,
+the correct fix for the Linux-only `virsh net-create` call is to skip
+libvirt network reconciliation on Termux. Installing this adapter is not
+required for that path. This standalone adapter is for experiments or other
+callers that specifically need a small virsh-like command interface.
+
 ## Important Android limitations
 
 - Android/Termux does not provide the normal system libvirt daemon or
