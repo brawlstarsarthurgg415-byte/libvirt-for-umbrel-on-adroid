@@ -29,6 +29,26 @@ class VirshAndroidTests(unittest.TestCase):
         self.env["VIRSH_ANDROID_STATE_DIR"] = self.tmp.name
         self.xml = Path(self.tmp.name) / "network.xml"
         self.xml.write_text(NAT_XML, encoding="utf-8")
+        self.disk = Path(self.tmp.name) / "guest.qcow2"
+        self.disk.write_bytes(b"test-disk")
+        self.domain_xml = Path(self.tmp.name) / "guest.xml"
+        self.domain_xml.write_text(f"""<domain type='qemu'>
+  <name>test-guest</name>
+  <memory unit='MiB'>256</memory>
+  <vcpu>2</vcpu>
+  <os><type arch='aarch64' machine='virt'>hvm</type></os>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='{self.disk}'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <interface type='network'>
+      <source network='default'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>""", encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -71,6 +91,43 @@ class VirshAndroidTests(unittest.TestCase):
         self.assertEqual(undefined.returncode, 0, undefined.stderr)
         listing = self.run_cli("net-list", "--all")
         self.assertNotIn("default", listing.stdout)
+
+    def test_define_list_and_domain_metadata(self):
+        result = self.run_cli("define", str(self.domain_xml))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listing = self.run_cli("list", "--all")
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn("test-guest", listing.stdout)
+        state = self.run_cli("domstate", "test-guest")
+        self.assertEqual(state.returncode, 0, state.stderr)
+        self.assertIn("shut off", state.stdout)
+        info = self.run_cli("dominfo", "test-guest")
+        self.assertEqual(info.returncode, 0, info.stderr)
+        self.assertIn("256 MiB", info.stdout)
+
+    def test_domain_qemu_argv_uses_user_network(self):
+        network = self.run_cli("net-create", str(self.xml))
+        self.assertEqual(network.returncode, 0, network.stderr)
+        defined = self.run_cli("define", str(self.domain_xml))
+        self.assertEqual(defined.returncode, 0, defined.stderr)
+        env = self.env.copy()
+        env["VIRSH_ANDROID_QEMU"] = "/bin/true"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "dom-qemu-argv", "test-guest"],
+            env=env, text=True, capture_output=True, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"user,id=net0"', result.stdout)
+        self.assertIn("virtio-net-pci,netdev=net0", result.stdout)
+        self.assertIn(str(self.disk), result.stdout)
+
+    def test_domain_rejects_missing_disk(self):
+        self.domain_xml.write_text(self.domain_xml.read_text().replace(str(self.disk), str(self.disk) + ".missing"), encoding="utf-8")
+        defined = self.run_cli("define", str(self.domain_xml))
+        self.assertEqual(defined.returncode, 0, defined.stderr)
+        result = self.run_cli("dom-qemu-argv", "test-guest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("disk image does not exist", result.stderr)
 
     def test_unknown_domain_command_is_not_fake_success(self):
         result = self.run_cli("start", "my-vm")
