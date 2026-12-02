@@ -80,7 +80,7 @@ class VirshAndroidTests(unittest.TestCase):
         self.xml.write_text(BRIDGE_XML, encoding="utf-8")
         result = self.run_cli("net-create", str(self.xml))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not supported", result.stderr)
+        self.assertIn("unsupported", result.stderr)
 
     def test_destroy_then_undefine(self):
         created = self.run_cli("net-create", str(self.xml))
@@ -125,14 +125,19 @@ class VirshAndroidTests(unittest.TestCase):
         self.domain_xml.write_text(self.domain_xml.read_text().replace(str(self.disk), str(self.disk) + ".missing"), encoding="utf-8")
         defined = self.run_cli("define", str(self.domain_xml))
         self.assertEqual(defined.returncode, 0, defined.stderr)
-        result = self.run_cli("dom-qemu-argv", "test-guest")
+        env = self.env.copy()
+        env["VIRSH_ANDROID_QEMU"] = "/bin/true"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "dom-qemu-argv", "test-guest"],
+            env=env, text=True, capture_output=True, check=False
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("disk image does not exist", result.stderr)
 
     def test_unknown_domain_command_is_not_fake_success(self):
         result = self.run_cli("start", "my-vm")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not implemented yet", result.stderr)
+        self.assertIn("is not defined", result.stderr)
 
 
 if __name__ == "__main__":
