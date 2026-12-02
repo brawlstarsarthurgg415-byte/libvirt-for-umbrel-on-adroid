@@ -98,6 +98,7 @@ def parse_network(xml_path: str) -> dict:
         "active": True,
         "autostart": False,
         "source_xml": str(Path(xml_path).expanduser().resolve()),
+        "xml": ET.tostring(root, encoding="unicode"),
         "warning": "QEMU user networking is not a Linux bridge; inbound access needs explicit port forwarding.",
     }
 
@@ -113,7 +114,8 @@ def parse_domain(xml_path: str) -> dict:
     if not name or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in name):
         raise VirshAndroidError("domain name must use only letters, numbers, dot, underscore or hyphen")
     memory_node = root.find("memory")
-    memory = int((memory_node.text or "512").strip()) if memory_node is not None else 512
+    # libvirt's default memory unit is KiB; our absent-node default is 512 MiB.
+    memory = int((memory_node.text or "524288").strip()) if memory_node is not None else 524288
     memory_unit = memory_node.get("unit", "KiB").lower() if memory_node is not None else "kib"
     multipliers = {"kib": 1, "mib": 1024, "gib": 1024 * 1024, "kb": 1, "mb": 1000, "gb": 1000000}
     if memory_unit not in multipliers:
@@ -144,8 +146,10 @@ def parse_domain(xml_path: str) -> dict:
         if fmt not in ("qcow2", "raw", "vmdk", "vdi"):
             raise VirshAndroidError(f"unsupported disk format: {fmt}")
         bus = target.get("bus", "virtio") if target is not None else "virtio"
-        if bus not in ("virtio", "scsi", "sata", "ide"):
-            raise VirshAndroidError(f"unsupported disk bus: {bus}")
+        if bus != "virtio":
+            raise VirshAndroidError(
+                f"disk bus '{bus}' is not supported yet; use virtio for this QEMU adapter"
+            )
         disks.append({
             "file": image, "format": fmt,
             "device": disk.get("device", "disk"),
@@ -235,8 +239,7 @@ def qemu_argv(domain: dict, binary: str | None = None) -> list[str]:
         else:
             drive_id = f"drive{index}"
             argv += ["-drive", f"file={disk['file']},format={disk['format']},if=none,id={drive_id}"]
-            dev = {"virtio": "virtio-blk-pci", "scsi": "scsi-hd", "sata": "ide-hd", "ide": "ide-hd"}[disk["bus"]]
-            argv += ["-device", f"{dev},drive={drive_id}"]
+            argv += ["-device", f"virtio-blk-pci,drive={drive_id}"]
     networks = load_networks()
     for index, interface in enumerate(domain["interfaces"]):
         network_name = interface["network"]
@@ -350,13 +353,25 @@ def start_domain(name: str) -> None:
         "argv": argv,
     }
     atomic_json(runtime_path(name), state)
-    time.sleep(0.15)
-    if not pid_alive(proc.pid):
+    deadline = time.time() + 5.0
+    while time.time() < deadline and not Path(qmp).exists():
+        if not pid_alive(proc.pid):
+            try:
+                runtime_path(name).unlink()
+            except FileNotFoundError:
+                pass
+            raise VirshAndroidError(f"QEMU exited during startup; inspect {log_path}")
+        time.sleep(0.1)
+    if not Path(qmp).exists():
+        try:
+            os.kill(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         try:
             runtime_path(name).unlink()
         except FileNotFoundError:
             pass
-        raise VirshAndroidError(f"QEMU exited during startup; inspect {log_path}")
+        raise VirshAndroidError(f"QEMU did not create its QMP socket within 5 seconds; inspect {log_path}")
 
 
 def stop_domain(name: str, force: bool = False) -> None:
@@ -468,6 +483,13 @@ def command(argv: list[str]) -> int:
             save_networks(networks)
             print(f"Network {name} activated as QEMU user-mode profile.")
         elif cmd == "net-destroy":
+            for domain_file in DOMAINS_DIR.glob("*.json") if DOMAINS_DIR.exists() else []:
+                domain = read_json(domain_file)
+                if any(iface.get("network") == name for iface in domain.get("interfaces", [])):
+                    if runtime_for(domain.get("name", "")):
+                        raise VirshAndroidError(
+                            f"network '{name}' is used by running domain '{domain.get('name')}'; stop that domain first"
+                        )
             item["active"] = False
             save_networks(networks)
             print(f"Network {name} marked inactive.")
@@ -485,7 +507,7 @@ def command(argv: list[str]) -> int:
             print("Bridge:         not created (Android user-mode networking)")
             print(f"Backend:        {item.get('backend')}")
         elif cmd == "net-dumpxml":
-            print(f"<network><name>{name}</name><forward mode='nat'/></network>")
+            print(item.get("xml") or f"<network><name>{name}</name><forward mode='nat'/></network>")
         elif cmd == "net-autostart":
             item["autostart"] = True
             save_networks(networks)
