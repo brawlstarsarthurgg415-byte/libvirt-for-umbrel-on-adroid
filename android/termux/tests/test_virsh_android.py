@@ -48,6 +48,14 @@ class VirshAndroidTests(unittest.TestCase):
         self.assertIn("default", listing.stdout)
         self.assertIn("qemu-user", listing.stdout)
 
+    def test_qemu_args_are_machine_readable(self):
+        created = self.run_cli("net-create", str(self.xml))
+        self.assertEqual(created.returncode, 0, created.stderr)
+        result = self.run_cli("net-qemu-args", "default", "virtio")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"user,id=umbrel_default"', result.stdout)
+        self.assertIn('"virtio-net-pci,netdev=umbrel_default"', result.stdout)
+
     def test_bridge_forwarding_is_rejected(self):
         self.xml.write_text(BRIDGE_XML, encoding="utf-8")
         result = self.run_cli("net-create", str(self.xml))
