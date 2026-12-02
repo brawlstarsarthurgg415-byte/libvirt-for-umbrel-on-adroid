@@ -1,77 +1,87 @@
-# Termux / Android compatibility layer
+# Termux / Android QEMU compatibility layer
 
-This directory contains an experimental compatibility layer for running the
-Umbrel QEMU workflow in Termux without assuming a Linux system daemon, root,
-TAP devices, or Linux bridges.
+This experimental project provides a small `virsh`-compatible command-line
+adapter for QEMU on unrooted Termux. It is **not** a port of the libvirt
+daemon and does not provide full upstream libvirt compatibility.
 
-## Current status: network-profile prototype only
+## Current implementation
 
-`virsh-android.py` implements a small subset of the `virsh` network commands:
+### Domain commands
 
-- `net-create`, `net-define`
-- `net-list`, `net-info`, `net-dumpxml`
-- `net-start`, `net-destroy`, `net-undefine`
-- `net-autostart`, `net-disable-autostart`
-- `net-qemu-args NAME [virtio|e1000|rtl8139]` to emit a JSON argv array for
-  QEMU `-netdev user` plus a virtual NIC
-- `uri`, `version`, `help`
+- `define DOMAIN.xml`: stores a restricted domain XML definition.
+- `list --all`, `domstate`, `dominfo`, `domuuid`, `dumpxml`
+- `dom-qemu-argv NAME`: emits the generated QEMU argument vector as JSON.
+- `start NAME`: starts the matching `qemu-system-*` executable as a background process.
+- `shutdown NAME`: sends QMP `system_powerdown` to request guest shutdown.
+- `destroy NAME`: terminates the QEMU process.
+- `undefine NAME`: removes a stopped domain definition.
 
-It accepts the logical URIs `qemu:///system` and `qemu:///session`, but it
-does not connect to libvirt. State is stored under
-`$XDG_STATE_HOME/virsh-android` or `~/.local/state/virsh-android`.
-Set `VIRSH_ANDROID_STATE_DIR` to override this location.
+The supported domain XML subset is intentionally small: file-backed disk
+images (qcow2/raw/vmdk/vdi), a small set of disk buses, 1-16 vCPUs, bounded
+memory, supported guest architectures, and network interfaces backed by
+QEMU user-mode networking. Host device passthrough, USB passthrough, PCI
+passthrough, snapshots, migration, live block operations, graphics consoles,
+and libvirt hooks are not implemented.
 
-## Important networking difference
+### Network commands
 
-On an unrooted Android/Termux installation, the prototype can record a NAT
-network as a QEMU user-mode profile. It does **not** create a `virbr*` bridge,
-TAP interface, host routing rules, or a dnsmasq service. The profile is not
-used by QEMU until the domain/QEMU adapter is implemented.
+- `net-create XML`, `net-define XML`
+- `net-list --all`, `net-info NAME`, `net-dumpxml NAME`
+- `net-start NAME`, `net-destroy NAME`, `net-undefine NAME`
+- `net-autostart NAME`, `net-disable-autostart NAME`
+- `net-qemu-args NAME`
 
-QEMU user-mode networking provides guest-side DHCP/DNS and outbound networking
-without host root privileges, but it is not equivalent to a libvirt bridge.
-Inbound access needs explicit QEMU port forwarding. See the QEMU networking
-documentation: https://www.qemu.org/docs/master/system/devices/net.html
+NAT profiles are mapped to QEMU `-netdev user`. This is not a Linux bridge:
+it does not create `virbr*`, TAP devices, host routing rules, or dnsmasq.
+Inbound guest access requires explicit QEMU hostfwd configuration, which is
+not yet exposed by this prototype.
 
-Network XML using bridge, route, or open forwarding is rejected rather than
-silently pretending those modes work.
+## Process safety
 
-## Install
+QEMU is launched using an argv array with `subprocess.Popen`; no shell is
+used. Runtime state is stored under
+`$VIRSH_ANDROID_STATE_DIR` or `~/.local/state/virsh-android`. Before a
+stored PID is considered active or signalled, its `/proc/<pid>/cmdline`
+executable is checked against the recorded QEMU binary to reduce PID-reuse
+risk. Logs are stored in the same state directory.
 
-In Termux:
+Set `VIRSH_ANDROID_QEMU` to explicitly select a QEMU executable for testing
+or non-standard installations. Otherwise the adapter searches for the
+architecture-specific `qemu-system-*` binary in PATH.
+
+## Install in Termux
 
 ```sh
 pkg install python
 bash android/termux/install.sh
+virsh-android --help
 ```
 
-This installs `virsh-android` only. It deliberately does not replace the
-real `virsh` command.
-
-For controlled experiments only, opt into the compatibility shim:
+To opt into the experimental `virsh` command name:
 
 ```sh
 bash android/termux/install.sh --install-virsh-shim
 ```
 
-The shim is incomplete. Do not point production Umbrel VM workflows at it yet:
-domain creation/start/stop and consumption of network profiles are not
-implemented in this first milestone.
+The opt-in installs a `virsh` symlink in Termux's bin directory. Do not use
+it with production workloads until the Umbrel command sequence and the
+target QEMU build have been validated.
 
-## Next milestones
+## Important Android limitations
 
-1. Implement domain XML parsing and QEMU argument generation.
-2. Consume stored network profiles when launching QEMU with `-netdev user`.
-3. Connect the emitted network argv to domain XML parsing and QEMU process launch.
-4. Add process supervision, PID validation, graceful shutdown, and stale-state cleanup.
-4. Add storage and serial/console handling.
-5. Add Umbrel-specific integration tests against the exact command sequence.
-6. Only then enable the shim automatically for Umbrel.
+- Android/Termux does not provide the normal system libvirt daemon or
+  `qemu:///system` service. The URI is accepted only as a compatibility label.
+- QEMU user networking is not equivalent to bridged LAN networking.
+- KVM acceleration is not assumed. QEMU may fall back to TCG and run slowly.
+- Android background execution limits may stop long-running guest processes.
+- The adapter does not make unsupported QEMU machine types or guest
+  architectures available on the phone.
 
 ## Tests
-
-Run locally:
 
 ```sh
 python -m unittest discover -s android/termux/tests -v
 ```
+
+The GitHub Actions workflow runs syntax checks and unit tests on Linux. That
+does not replace an on-device Termux/QEMU test.
